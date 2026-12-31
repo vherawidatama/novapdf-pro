@@ -71,9 +71,14 @@ export function detectPdfFontStyle(
   if (/courier|consolas|mono|menlo|monaco|fira\s*code|jetbrains/.test(combined)) {
     pdfFamily = 'Courier';
     wordFamily = /consolas/i.test(combined) ? 'Consolas' : 'Courier New';
-  } else if (/times|georgia|cambria|garamond|palatino|serif/.test(combined) && !/sans/.test(combined)) {
+  } else if (
+    /times|georgia|cambria|garamond|palatino|bookman|book\s*antiqua|serif/.test(combined) &&
+    !/sans/.test(combined)
+  ) {
     pdfFamily = 'TimesRoman';
-    if (/georgia/i.test(combined)) wordFamily = 'Georgia';
+    if (/bookman/i.test(combined)) wordFamily = 'Bookman Old Style';
+    else if (/book\s*antiqua|palatino/i.test(combined)) wordFamily = 'Book Antiqua';
+    else if (/georgia/i.test(combined)) wordFamily = 'Georgia';
     else if (/cambria/i.test(combined)) wordFamily = 'Cambria';
     else if (/garamond/i.test(combined)) wordFamily = 'Garamond';
     else wordFamily = 'Times New Roman';
@@ -81,6 +86,8 @@ export function detectPdfFontStyle(
     pdfFamily = 'Helvetica';
     if (/calibri/i.test(combined)) wordFamily = 'Calibri';
     else if (/segoe/i.test(combined)) wordFamily = 'Segoe UI';
+    else if (/trebuchet/i.test(combined)) wordFamily = 'Trebuchet MS';
+    else if (/century\s*gothic/i.test(combined)) wordFamily = 'Century Gothic';
     else if (/verdana/i.test(combined)) wordFamily = 'Verdana';
     else if (/tahoma/i.test(combined)) wordFamily = 'Tahoma';
     else if (/roboto/i.test(combined)) wordFamily = 'Roboto';
@@ -91,10 +98,9 @@ export function detectPdfFontStyle(
   return {
     pdfFamily,
     wordFamily,
-    loadedName,
     bold,
     italic,
-    rawName: cleanName || fallbackFamily || 'Helvetica',
+    rawName: cleanName || fallbackFamily || wordFamily,
   };
 }
 

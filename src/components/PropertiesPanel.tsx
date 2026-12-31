@@ -130,7 +130,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               onChange={(e) => {
                 const chosen = e.target.value;
                 const pdfFam: PdfAnnotation['fontFamily'] =
-                  chosen === 'Times New Roman' || chosen === 'Georgia' || chosen === 'Cambria'
+                  chosen === 'Times New Roman' ||
+                  chosen === 'Georgia' ||
+                  chosen === 'Cambria' ||
+                  chosen === 'Bookman Old Style' ||
+                  chosen === 'Book Antiqua' ||
+                  chosen === 'Garamond'
                     ? 'TimesRoman'
                     : chosen === 'Courier New' || chosen === 'Consolas'
                       ? 'Courier'
@@ -145,9 +150,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <option value="Arial">Helvetica / Arial (Sans)</option>
               <option value="Calibri">Calibri</option>
               <option value="Segoe UI">Segoe UI</option>
+              <option value="Tahoma">Tahoma</option>
+              <option value="Verdana">Verdana</option>
               <option value="Times New Roman">Times New Roman (Serif)</option>
-              <option value="Georgia">Georgia</option>
+              <option value="Bookman Old Style">Bookman Old Style</option>
+              <option value="Book Antiqua">Book Antiqua</option>
               <option value="Cambria">Cambria</option>
+              <option value="Georgia">Georgia</option>
+              <option value="Garamond">Garamond</option>
               <option value="Courier New">Courier New (Mono)</option>
               <option value="Consolas">Consolas</option>
             </select>

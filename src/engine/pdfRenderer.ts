@@ -196,8 +196,7 @@ export async function extractPageTextSpans(
 ): Promise<PdfTextSpan[]> {
   const viewport = page.getViewport({ scale: 1 });
   const textContent = await page.getTextContent();
-  const spans: PdfTextSpan[] = [];
-
+  const rawSpans: (PdfTextSpan & { pxX: number; pxY: number; pxW: number; pxH: number })[] = [];
   const styles = textContent.styles as Record<string, { fontFamily?: string }> | undefined;
 
   for (const item of textContent.items) {
@@ -207,6 +206,7 @@ export async function extractPageTextSpans(
     const x = tx[4];
     const y = tx[5] - fontHeight * 0.88;
     const width = Math.max(item.width * (viewport.scale || 1), fontHeight * 0.4);
+    const height = fontHeight * 1.12;
     const detected = detectPdfFontStyle(
       page,
       item.fontName,
@@ -214,24 +214,92 @@ export async function extractPageTextSpans(
       item.transform
     );
 
-    spans.push({
+    rawSpans.push({
       str: item.str,
       x: Math.max(0, x / viewport.width),
       y: Math.max(0, y / viewport.height),
       width: Math.min(1, width / viewport.width),
-      height: Math.min(1, (fontHeight * 1.12) / viewport.height),
+      height: Math.min(1, height / viewport.height),
       fontSize: Math.round(fontHeight * 10) / 10,
       pageIndex,
       fontFamily: detected.pdfFamily,
       wordFamily: detected.wordFamily,
-      loadedFontName: detected.loadedName,
       fontBold: detected.bold,
       fontItalic: detected.italic,
       rawFontName: detected.rawName,
+      pxX: x,
+      pxY: y,
+      pxW: width,
+      pxH: height,
     });
   }
 
-  return spans;
+  // Group fragmented word-by-word spans on the same baseline into clean editable line segments
+  // while keeping distinct columns (e.g. left vs right signature blocks / table cells) separate.
+  rawSpans.sort((a, b) => a.pxY - b.pxY || a.pxX - b.pxX);
+  const rows: typeof rawSpans[] = [];
+  for (const sp of rawSpans) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && Math.abs(lastRow[0].pxY - sp.pxY) <= Math.max(3.5, sp.fontSize * 0.42)) {
+      lastRow.push(sp);
+    } else {
+      rows.push([sp]);
+    }
+  }
+
+  const merged: PdfTextSpan[] = [];
+  for (const row of rows) {
+    row.sort((a, b) => a.pxX - b.pxX);
+    let cur: (typeof rawSpans)[number] | null = null;
+
+    const flush = () => {
+      if (!cur) return;
+      merged.push({
+        str: cur.str.replace(/\s+/g, ' ').trim(),
+        x: Math.max(0, cur.pxX / viewport.width),
+        y: Math.max(0, cur.pxY / viewport.height),
+        width: Math.min(1, cur.pxW / viewport.width),
+        height: Math.min(1, cur.pxH / viewport.height),
+        fontSize: cur.fontSize,
+        pageIndex: cur.pageIndex,
+        fontFamily: cur.fontFamily,
+        wordFamily: cur.wordFamily,
+        fontBold: cur.fontBold,
+        fontItalic: cur.fontItalic,
+        rawFontName: cur.rawFontName,
+      });
+    };
+
+    for (const sp of row) {
+      if (!cur) {
+        cur = { ...sp };
+        continue;
+      }
+      const gap = sp.pxX - (cur.pxX + cur.pxW);
+      const sameStyle =
+        cur.wordFamily === sp.wordFamily &&
+        cur.fontBold === sp.fontBold &&
+        cur.fontItalic === sp.fontItalic &&
+        Math.abs(cur.fontSize - sp.fontSize) <= 1.2;
+      // Merge justified word gaps (up to ~1.8x fontSize) while keeping columns/tables separate
+      const maxWordGap = Math.max(16, cur.fontSize * 1.8);
+      if (sameStyle && gap <= maxWordGap && gap >= -cur.fontSize * 0.5) {
+        const needsSpace =
+          gap > cur.fontSize * 0.14 && !cur.str.endsWith(' ') && !sp.str.startsWith(' ');
+        cur.str = needsSpace ? `${cur.str} ${sp.str}` : `${cur.str}${sp.str}`;
+        const rightEdge = Math.max(cur.pxX + cur.pxW, sp.pxX + sp.pxW);
+        cur.pxW = rightEdge - cur.pxX;
+        cur.pxY = Math.min(cur.pxY, sp.pxY);
+        cur.pxH = Math.max(cur.pxH, sp.pxH);
+      } else {
+        flush();
+        cur = { ...sp };
+      }
+    }
+    flush();
+  }
+
+  return merged;
 }
 
 export async function extractPageFormFields(

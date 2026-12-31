@@ -931,14 +931,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
               {(ann.type === 'text' || ann.type === 'edit-text') && (() => {
                 const isMultiLine = (ann.text || '').includes('\n');
                 const fontParts: string[] = [];
-                if (ann.loadedFontName) fontParts.push(`"${ann.loadedFontName}"`);
                 if (ann.cssFontFamily) fontParts.push(`"${ann.cssFontFamily}"`);
                 if (ann.fontFamily === 'TimesRoman') {
                   fontParts.push("'Times New Roman'", 'Georgia', 'serif');
                 } else if (ann.fontFamily === 'Courier') {
                   fontParts.push("'Courier New'", 'Consolas', 'monospace');
                 } else {
-                  fontParts.push('Helvetica', 'Arial', 'sans-serif');
+                  fontParts.push('Arial', 'Helvetica', 'sans-serif');
                 }
                 const resolvedFontCss = fontParts.join(', ');
 
