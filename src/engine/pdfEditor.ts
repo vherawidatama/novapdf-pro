@@ -272,11 +272,15 @@ export async function commitAnnotationsAndForms(
       case 'edit-text': {
         if (ann.type === 'edit-text') {
           const bg = hexToRgbNormalized(ann.coverColor || '#ffffff');
+          const ox = (ann.origX ?? ann.x) * pw;
+          const ow = (ann.origWidth ?? ann.width) * pw;
+          const oh = (ann.origHeight ?? ann.height) * ph;
+          const oyBottom = ph - ((ann.origY ?? ann.y) + (ann.origHeight ?? ann.height)) * ph;
           page.drawRectangle({
-            x: x - 2,
-            y: yBottom - 2,
-            width: Math.max(w + 4, 16),
-            height: Math.max(h + 4, 14),
+            x: ox - 1,
+            y: oyBottom - 1,
+            width: Math.max(ow + 2, 8),
+            height: Math.max(oh + 2, 8),
             color: rgb(bg.r, bg.g, bg.b),
             opacity: 1,
           });
@@ -284,17 +288,17 @@ export async function commitAnnotationsAndForms(
         const font = await resolveFont(doc, ann.fontFamily, ann.fontBold, ann.fontItalic);
         const fontSize = ann.fontSize || 13;
         const lines = (ann.text || '').split('\n');
-        let cursorY = yTop - fontSize;
+        let cursorY = yTop - fontSize * 0.88;
         for (const line of lines) {
           page.drawText(line, {
-            x: x + 2,
+            x,
             y: cursorY,
             size: fontSize,
             font,
             color,
             opacity: ann.opacity ?? 1,
           });
-          cursorY -= fontSize * 1.25;
+          cursorY -= fontSize * 1.2;
         }
         break;
       }

@@ -478,60 +478,77 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
 
         {/* Smart Edit-Text Hotspots */}
         {activeTool === 'edit-text' &&
-          textSpans.map((span, idx) => (
-            <div
-              key={`span_${idx}`}
-              className="edit-text-hotspot"
-              title={`Click to edit (${span.rawFontName || span.fontFamily || 'Auto'} ${span.fontSize}pt${span.fontBold ? ' Bold' : ''}${span.fontItalic ? ' Italic' : ''}): "${span.str}"`}
-              style={{
-                left: `${span.x * 100}%`,
-                top: `${span.y * 100}%`,
-                width: `${Math.max(span.width * 100, 1.5)}%`,
-                height: `${Math.max(span.height * 100, 1.4)}%`,
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                let sampledTextColor = '#111827';
-                let sampledBgColor = '#ffffff';
-                const canvas = canvasRef.current;
-                const ctx = canvas?.getContext('2d');
-                if (canvas && ctx) {
-                  const colors = sampleBoxColors(
-                    ctx,
-                    canvas.width,
-                    canvas.height,
-                    span.x * canvas.width,
-                    span.y * canvas.height,
-                    span.width * canvas.width,
-                    span.height * canvas.height
-                  );
-                  sampledTextColor = colors.textHex;
-                  sampledBgColor = colors.bgHex;
-                }
-                const id = createId('edittxt');
-                onAddAnnotation({
-                  id,
-                  pageIndex,
-                  type: 'edit-text',
-                  x: span.x,
-                  y: span.y,
-                  width: Math.max(span.width + 0.04, 0.16),
-                  height: Math.max(span.height + 0.008, 0.028),
-                  color: sampledTextColor,
-                  coverColor: sampledBgColor,
-                  opacity: 1,
-                  strokeWidth: 1,
-                  text: span.str,
-                  fontSize: Math.max(8, Math.min(48, span.fontSize || 11)),
-                  fontFamily: span.fontFamily || 'Helvetica',
-                  fontBold: Boolean(span.fontBold),
-                  fontItalic: Boolean(span.fontItalic),
-                });
-                onSelectAnnotation(id);
-                setEditingAnnId(id);
-              }}
-            />
-          ))}
+          textSpans
+            .filter((span) => {
+              const cx = span.x + span.width / 2;
+              const cy = span.y + span.height / 2;
+              return !annotations.some(
+                (a) =>
+                  a.type === 'edit-text' &&
+                  cx >= (a.origX ?? a.x) - 0.004 &&
+                  cx <= (a.origX ?? a.x) + (a.origWidth ?? a.width) + 0.004 &&
+                  cy >= (a.origY ?? a.y) - 0.003 &&
+                  cy <= (a.origY ?? a.y) + (a.origHeight ?? a.height) + 0.003
+              );
+            })
+            .map((span, idx) => (
+              <div
+                key={`span_${idx}`}
+                className="edit-text-hotspot"
+                title={`Click to edit (${span.rawFontName || span.fontFamily || 'Auto'} ${span.fontSize}pt${span.fontBold ? ' Bold' : ''}${span.fontItalic ? ' Italic' : ''}): "${span.str}"`}
+                style={{
+                  left: `${span.x * 100}%`,
+                  top: `${span.y * 100}%`,
+                  width: `${Math.max(span.width * 100, 1.5)}%`,
+                  height: `${Math.max(span.height * 100, 1.1)}%`,
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  let sampledTextColor = '#111827';
+                  let sampledBgColor = '#ffffff';
+                  const canvas = canvasRef.current;
+                  const ctx = canvas?.getContext('2d');
+                  if (canvas && ctx) {
+                    const colors = sampleBoxColors(
+                      ctx,
+                      canvas.width,
+                      canvas.height,
+                      span.x * canvas.width,
+                      span.y * canvas.height,
+                      span.width * canvas.width,
+                      span.height * canvas.height
+                    );
+                    sampledTextColor = colors.textHex;
+                    sampledBgColor = colors.bgHex;
+                  }
+                  const id = createId('edittxt');
+                  onAddAnnotation({
+                    id,
+                    pageIndex,
+                    type: 'edit-text',
+                    x: span.x,
+                    y: span.y,
+                    width: Math.min(1 - span.x, Math.max(span.width + 0.02, 0.08)),
+                    height: span.height,
+                    origX: span.x,
+                    origY: span.y,
+                    origWidth: span.width,
+                    origHeight: span.height,
+                    color: sampledTextColor,
+                    coverColor: sampledBgColor,
+                    opacity: 1,
+                    strokeWidth: 1,
+                    text: span.str,
+                    fontSize: Math.max(6, Math.min(72, span.fontSize || 11)),
+                    fontFamily: span.fontFamily || 'Helvetica',
+                    fontBold: Boolean(span.fontBold),
+                    fontItalic: Boolean(span.fontItalic),
+                  });
+                  onSelectAnnotation(id);
+                  setEditingAnnId(id);
+                }}
+              />
+            ))}
 
         {/* Live AcroForm Overlays */}
         {activeTool === 'select' &&
@@ -721,15 +738,41 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
           />
         )}
 
+        {/* Tight Original-Text Cover Layer for Edit-Text (stays locked to exact original footprint) */}
+        {annotations
+          .filter((a) => a.type === 'edit-text')
+          .map((ann) => {
+            const ox = ann.origX ?? ann.x;
+            const oy = ann.origY ?? ann.y;
+            const ow = ann.origWidth ?? ann.width;
+            const oh = ann.origHeight ?? ann.height;
+            return (
+              <div
+                key={`cover_${ann.id}`}
+                style={{
+                  position: 'absolute',
+                  left: `calc(${ox * 100}% - 1px)`,
+                  top: `calc(${oy * 100}% - 1px)`,
+                  width: `calc(${ow * 100}% + 2px)`,
+                  height: `calc(${oh * 100}% + 2px)`,
+                  background: ann.coverColor || '#ffffff',
+                  pointerEvents: 'none',
+                }}
+              />
+            );
+          })}
+
         {/* Interactive Annotation Boxes */}
         {annotations.map((ann) => {
           const selected = ann.id === selectedAnnotationId;
           const isEditing = editingAnnId === ann.id;
+          const isTextBox = ann.type === 'text' || ann.type === 'edit-text';
           const baseStyle: React.CSSProperties = {
             left: `${ann.x * 100}%`,
             top: `${ann.y * 100}%`,
             width: `${ann.width * 100}%`,
             height: `${ann.height * 100}%`,
+            cursor: isTextBox ? 'text' : 'move',
           };
 
           return (
@@ -742,15 +785,60 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   e.stopPropagation();
                   return;
                 }
+                if (isTextBox) {
+                  e.stopPropagation();
+                  onSelectAnnotation(ann.id);
+                  return;
+                }
                 startMoveOrResize(e, ann, 'move');
+              }}
+              onClick={(e) => {
+                if (isTextBox && !isEditing) {
+                  e.stopPropagation();
+                  onSelectAnnotation(ann.id);
+                  setEditingAnnId(ann.id);
+                }
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                if (ann.type === 'text' || ann.type === 'edit-text' || ann.type === 'note') {
+                if (isTextBox || ann.type === 'note') {
                   setEditingAnnId(ann.id);
                 }
               }}
             >
+              {/* Unobtrusive left-margin drag grip for text/edit-text so users only move when intentional */}
+              {selected && isTextBox && (
+                <div
+                  title="Drag to move text box"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setEditingAnnId(null);
+                    startMoveOrResize(e, ann, 'move');
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'absolute',
+                    top: -2,
+                    left: -18,
+                    width: 15,
+                    height: 16,
+                    borderRadius: '3px 0 0 3px',
+                    background: 'var(--accent)',
+                    color: '#ffffff',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'grab',
+                    userSelect: 'none',
+                    zIndex: 30,
+                  }}
+                >
+                  ⋮⋮
+                </div>
+              )}
+
               {ann.type === 'highlight' && (
                 <div
                   style={{
@@ -842,9 +930,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   style={{
                     width: '100%',
                     height: '100%',
-                    background:
-                      ann.type === 'edit-text' ? ann.coverColor || '#ffffff' : 'transparent',
-                    padding: '1px 3px',
+                    background: 'transparent',
+                    padding: 0,
                   }}
                 >
                   {isEditing ? (
@@ -856,23 +943,27 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                       style={{
                         width: '100%',
                         height: '100%',
+                        padding: 0,
+                        margin: 0,
                         border: 'none',
                         outline: 'none',
                         resize: 'none',
+                        overflow: 'hidden',
                         background:
                           ann.type === 'edit-text'
                             ? ann.coverColor || '#ffffff'
                             : 'rgba(255,255,255,0.92)',
                         color: ann.color,
                         fontSize: (ann.fontSize || 13) * zoom,
+                        lineHeight: 1.12,
                         fontWeight: ann.fontBold ? 700 : 400,
                         fontStyle: ann.fontItalic ? 'italic' : 'normal',
                         fontFamily:
                           ann.fontFamily === 'TimesRoman'
-                            ? 'Georgia, serif'
+                            ? "'Times New Roman', Georgia, serif"
                             : ann.fontFamily === 'Courier'
-                              ? 'Consolas, monospace'
-                              : 'Arial, sans-serif',
+                              ? "'Courier New', Consolas, monospace"
+                              : 'Helvetica, Arial, sans-serif',
                       }}
                     />
                   ) : (
@@ -884,12 +975,12 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                         fontStyle: ann.fontItalic ? 'italic' : 'normal',
                         fontFamily:
                           ann.fontFamily === 'TimesRoman'
-                            ? 'Georgia, serif'
+                            ? "'Times New Roman', Georgia, serif"
                             : ann.fontFamily === 'Courier'
-                              ? 'Consolas, monospace'
-                              : 'Arial, sans-serif',
+                              ? "'Courier New', Consolas, monospace"
+                              : 'Helvetica, Arial, sans-serif',
                         whiteSpace: 'pre-wrap',
-                        lineHeight: 1.22,
+                        lineHeight: 1.12,
                         opacity: ann.opacity,
                       }}
                     >

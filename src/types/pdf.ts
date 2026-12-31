@@ -101,8 +101,12 @@ export interface PdfAnnotation {
   fieldValue?: string;
   checked?: boolean;
   options?: string[];
-  // Edit-text background cover color
+  // Edit-text background cover color & exact original footprint to erase
   coverColor?: string;
+  origX?: number;
+  origY?: number;
+  origWidth?: number;
+  origHeight?: number;
 }
 
 export interface PdfFormFieldOverlay {
