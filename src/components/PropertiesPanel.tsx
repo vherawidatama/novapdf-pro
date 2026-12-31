@@ -194,6 +194,28 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               </div>
             </div>
           </div>
+          <div className="field-group">
+            <label>Alignment</label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+              {(
+                [
+                  ['left', 'Left'],
+                  ['center', 'Center'],
+                  ['right', 'Right'],
+                  ['justify', 'Justify'],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  className={`btn btn-sm ${(annotation.textAlign || 'left') === val ? 'btn-primary' : ''}`}
+                  style={{ padding: '0 4px', fontSize: 11 }}
+                  onClick={() => onUpdate({ textAlign: val })}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
           {annotation.type === 'edit-text' && (
             <div className="field-group">
               <label>Background Cover Color (Auto-Detected)</label>

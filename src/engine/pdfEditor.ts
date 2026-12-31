@@ -289,9 +289,39 @@ export async function commitAnnotationsAndForms(
         const fontSize = ann.fontSize || 13;
         const lines = (ann.text || '').split('\n');
         let cursorY = yTop - fontSize * 0.88;
+        const boxW = Math.max(w, 20);
         for (const line of lines) {
+          const trimmed = line.trim();
+          const lineW = font.widthOfTextAtSize(line, fontSize);
+          if (ann.textAlign === 'justify' && trimmed) {
+            const words = trimmed.split(/\s+/);
+            if (words.length >= 2) {
+              const wordsW = words.reduce((s, wd) => s + font.widthOfTextAtSize(wd, fontSize), 0);
+              const gap = (boxW - wordsW) / (words.length - 1);
+              if (gap > 0 && gap < fontSize * 2.5) {
+                let wx = x;
+                for (const wd of words) {
+                  page.drawText(wd, {
+                    x: wx,
+                    y: cursorY,
+                    size: fontSize,
+                    font,
+                    color,
+                    opacity: ann.opacity ?? 1,
+                  });
+                  wx += font.widthOfTextAtSize(wd, fontSize) + gap;
+                }
+                cursorY -= fontSize * 1.2;
+                continue;
+              }
+            }
+          }
+          let drawX = x;
+          if (ann.textAlign === 'center') drawX = x + Math.max(0, (boxW - lineW) / 2);
+          else if (ann.textAlign === 'right') drawX = x + Math.max(0, boxW - lineW);
+
           page.drawText(line, {
-            x,
+            x: drawX,
             y: cursorY,
             size: fontSize,
             font,

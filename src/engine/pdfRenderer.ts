@@ -284,8 +284,11 @@ export async function extractPageTextSpans(
       // Merge justified word gaps (up to ~1.8x fontSize) while keeping columns/tables separate
       const maxWordGap = Math.max(16, cur.fontSize * 1.8);
       if (sameStyle && gap <= maxWordGap && gap >= -cur.fontSize * 0.5) {
+        const endsWithPunct = /[.,;:!?)]$/.test(cur.str);
         const needsSpace =
-          gap > cur.fontSize * 0.14 && !cur.str.endsWith(' ') && !sp.str.startsWith(' ');
+          (gap > cur.fontSize * 0.08 || (endsWithPunct && gap > 0.5)) &&
+          !cur.str.endsWith(' ') &&
+          !sp.str.startsWith(' ');
         cur.str = needsSpace ? `${cur.str} ${sp.str}` : `${cur.str}${sp.str}`;
         const rightEdge = Math.max(cur.pxX + cur.pxW, sp.pxX + sp.pxW);
         cur.pxW = rightEdge - cur.pxX;

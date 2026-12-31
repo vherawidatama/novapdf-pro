@@ -39,60 +39,86 @@ export function detectPdfFontStyle(
   transform?: number[]
 ): DetectedFontStyle {
   let rawName = '';
-  let loadedName: string | undefined;
+  let objBold = false;
+  let objItalic = false;
+  let objFallback = '';
   try {
     if (page.commonObjs && page.commonObjs.has(fontKey)) {
       const obj = page.commonObjs.get(fontKey) as
-        | { name?: string; fallbackName?: string; loadedName?: string }
+        | {
+            name?: string;
+            fallbackName?: string;
+            bold?: boolean;
+            black?: boolean;
+            italic?: boolean;
+          }
         | undefined;
-      rawName = obj?.name || obj?.fallbackName || '';
-      loadedName = obj?.loadedName || fontKey;
+      rawName = obj?.name || '';
+      objFallback = obj?.fallbackName || '';
+      objBold = Boolean(obj?.bold || obj?.black);
+      objItalic = Boolean(obj?.italic);
     }
   } catch {
     // Font not yet loaded in commonObjs
   }
 
-  // Strip subset prefix like "ABCDEE+Arial-BoldMT"
+  // Strip subset prefix like "ABCDEE+TimesNewRomanPS-BoldMT"
   const cleanName = rawName.replace(/^[A-Z]{6}\+/, '');
-  const fallbackFamily = styleEntry?.fontFamily || '';
-  const combined = `${cleanName} ${fallbackFamily}`.toLowerCase();
+  const cleanLower = cleanName.toLowerCase();
+  const fallbackLower = `${objFallback} ${styleEntry?.fontFamily || ''}`.toLowerCase();
 
-  const bold = /bold|black|heavy|semibold|demi|extrabold|medi(?:um)?/.test(combined);
-  // Detect italic from font name OR italic shear in transform matrix (c = transform[2])
+  const bold =
+    objBold || /bold|black|heavy|semibold|demi|extrabold|medi(?:um)?/.test(cleanLower);
   const hasShear =
     Array.isArray(transform) &&
     transform.length >= 4 &&
     Math.abs(transform[2]) > Math.abs(transform[3]) * 0.08;
-  const italic = /italic|oblique|slant|kursiv/.test(combined) || hasShear;
+  const italic = objItalic || /italic|oblique|slant|kursiv/.test(cleanLower) || hasShear;
 
   let pdfFamily: 'Helvetica' | 'TimesRoman' | 'Courier' = 'Helvetica';
   let wordFamily = 'Arial';
 
-  if (/courier|consolas|mono|menlo|monaco|fira\s*code|jetbrains/.test(combined)) {
+  const isMonoName = /courier|consolas|mono|menlo|monaco|fira\s*code|jetbrains/.test(cleanLower);
+  const isSerifName =
+    /times|tnr|georgia|cambria|garamond|palatino|bookman|book\s*antiqua|century(?!\s*gothic)|baskerville|minion|constantia|didot|bodoni|charter|nimbusrom|liberation\s*serif|dejavu\s*serif|\bserif\b/.test(
+      cleanLower
+    ) && !/sans/.test(cleanLower);
+  const isSansName =
+    /arial|helvetica|calibri|segoe|trebuchet|century\s*gothic|verdana|tahoma|roboto|inter|open\s*sans|lato|montserrat|candara|corbel|franklin|gill|sans/.test(
+      cleanLower
+    );
+
+  if (isMonoName) {
     pdfFamily = 'Courier';
-    wordFamily = /consolas/i.test(combined) ? 'Consolas' : 'Courier New';
-  } else if (
-    /times|georgia|cambria|garamond|palatino|bookman|book\s*antiqua|serif/.test(combined) &&
-    !/sans/.test(combined)
-  ) {
+    wordFamily = /consolas/i.test(cleanLower) ? 'Consolas' : 'Courier New';
+  } else if (isSerifName) {
     pdfFamily = 'TimesRoman';
-    if (/bookman/i.test(combined)) wordFamily = 'Bookman Old Style';
-    else if (/book\s*antiqua|palatino/i.test(combined)) wordFamily = 'Book Antiqua';
-    else if (/georgia/i.test(combined)) wordFamily = 'Georgia';
-    else if (/cambria/i.test(combined)) wordFamily = 'Cambria';
-    else if (/garamond/i.test(combined)) wordFamily = 'Garamond';
+    if (/bookman/i.test(cleanLower)) wordFamily = 'Bookman Old Style';
+    else if (/book\s*antiqua|palatino/i.test(cleanLower)) wordFamily = 'Book Antiqua';
+    else if (/georgia/i.test(cleanLower)) wordFamily = 'Georgia';
+    else if (/cambria/i.test(cleanLower)) wordFamily = 'Cambria';
+    else if (/garamond/i.test(cleanLower)) wordFamily = 'Garamond';
     else wordFamily = 'Times New Roman';
+  } else if (isSansName) {
+    pdfFamily = 'Helvetica';
+    if (/calibri/i.test(cleanLower)) wordFamily = 'Calibri';
+    else if (/segoe/i.test(cleanLower)) wordFamily = 'Segoe UI';
+    else if (/trebuchet/i.test(cleanLower)) wordFamily = 'Trebuchet MS';
+    else if (/century\s*gothic/i.test(cleanLower)) wordFamily = 'Century Gothic';
+    else if (/verdana/i.test(cleanLower)) wordFamily = 'Verdana';
+    else if (/tahoma/i.test(cleanLower)) wordFamily = 'Tahoma';
+    else if (/roboto/i.test(cleanLower)) wordFamily = 'Roboto';
+    else if (/inter/i.test(cleanLower)) wordFamily = 'Inter';
+    else wordFamily = 'Arial';
+  } else if (/mono/.test(fallbackLower)) {
+    pdfFamily = 'Courier';
+    wordFamily = 'Courier New';
+  } else if (/\bserif\b/.test(fallbackLower) && !/sans/.test(fallbackLower)) {
+    pdfFamily = 'TimesRoman';
+    wordFamily = 'Times New Roman';
   } else {
     pdfFamily = 'Helvetica';
-    if (/calibri/i.test(combined)) wordFamily = 'Calibri';
-    else if (/segoe/i.test(combined)) wordFamily = 'Segoe UI';
-    else if (/trebuchet/i.test(combined)) wordFamily = 'Trebuchet MS';
-    else if (/century\s*gothic/i.test(combined)) wordFamily = 'Century Gothic';
-    else if (/verdana/i.test(combined)) wordFamily = 'Verdana';
-    else if (/tahoma/i.test(combined)) wordFamily = 'Tahoma';
-    else if (/roboto/i.test(combined)) wordFamily = 'Roboto';
-    else if (/inter/i.test(combined)) wordFamily = 'Inter';
-    else wordFamily = 'Arial';
+    wordFamily = 'Arial';
   }
 
   return {
@@ -100,7 +126,7 @@ export function detectPdfFontStyle(
     wordFamily,
     bold,
     italic,
-    rawName: cleanName || fallbackFamily || wordFamily,
+    rawName: cleanName || objFallback || styleEntry?.fontFamily || wordFamily,
   };
 }
 

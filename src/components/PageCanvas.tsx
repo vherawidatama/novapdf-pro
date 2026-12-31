@@ -521,6 +521,36 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     sampledTextColor = colors.textHex;
                     sampledBgColor = colors.bgHex;
                   }
+                  // Calibrate font size & detect justified alignment against original PDF line width
+                  let calibratedFontSize = Math.max(6, Math.min(72, span.fontSize || 11));
+                  let detectedAlign: 'left' | 'center' | 'right' | 'justify' = 'left';
+                  if (canvas && ctx) {
+                    const testFamily =
+                      span.wordFamily ||
+                      (span.fontFamily === 'TimesRoman'
+                        ? 'Times New Roman'
+                        : span.fontFamily === 'Courier'
+                          ? 'Courier New'
+                          : 'Arial');
+                    ctx.save();
+                    ctx.font = `${span.fontItalic ? 'italic ' : ''}${span.fontBold ? '700 ' : '400 '}${calibratedFontSize}px "${testFamily}", sans-serif`;
+                    const measuredPt = ctx.measureText(span.str).width;
+                    ctx.restore();
+                    const origWidthPt = span.width * (size.width / Math.max(zoom, 0.1));
+                    const wordCount = span.str.trim().split(/\s+/).length;
+                    if (measuredPt > origWidthPt * 1.02 && origWidthPt > 40) {
+                      const ratio = Math.max(0.84, origWidthPt / measuredPt);
+                      calibratedFontSize = Math.round(calibratedFontSize * ratio * 10) / 10;
+                    } else if (
+                      wordCount >= 4 &&
+                      origWidthPt > measuredPt * 1.025 &&
+                      origWidthPt < measuredPt * 1.45 &&
+                      span.width > 0.45
+                    ) {
+                      detectedAlign = 'justify';
+                    }
+                  }
+
                   const id = createId('edittxt');
                   onAddAnnotation({
                     id,
@@ -528,7 +558,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     type: 'edit-text',
                     x: span.x,
                     y: span.y,
-                    width: Math.min(0.96 - span.x, Math.max(span.width + 0.08, 0.92 - span.x)),
+                    width: Math.min(0.96 - span.x, span.width + (detectedAlign === 'justify' ? 0 : 0.012)),
                     height: span.height,
                     origX: span.x,
                     origY: span.y,
@@ -539,13 +569,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     opacity: 1,
                     strokeWidth: 1,
                     text: span.str,
-                    fontSize: Math.max(6, Math.min(72, span.fontSize || 11)),
+                    fontSize: calibratedFontSize,
                     fontFamily: span.fontFamily || 'Helvetica',
                     cssFontFamily: span.wordFamily,
-                    loadedFontName: span.loadedFontName,
                     rawFontName: span.rawFontName,
                     fontBold: Boolean(span.fontBold),
                     fontItalic: Boolean(span.fontItalic),
+                    textAlign: detectedAlign,
                   });
                   onSelectAnnotation(id);
                   setEditingAnnId(id);
@@ -974,7 +1004,9 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                           outline: 'none',
                           resize: 'none',
                           overflow: 'hidden',
-                          whiteSpace: isMultiLine ? 'pre-wrap' : 'pre',
+                          whiteSpace: isMultiLine || ann.textAlign === 'justify' ? 'pre-wrap' : 'pre',
+                          textAlign: ann.textAlign || 'left',
+                          textAlignLast: ann.textAlign === 'justify' ? 'justify' : undefined,
                           background: 'transparent',
                           color: ann.color,
                           fontSize: (ann.fontSize || 13) * zoom,
@@ -987,12 +1019,15 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     ) : (
                       <div
                         style={{
+                          width: '100%',
                           color: ann.color,
                           fontSize: (ann.fontSize || 13) * zoom,
                           fontWeight: ann.fontBold ? 700 : 400,
                           fontStyle: ann.fontItalic ? 'italic' : 'normal',
                           fontFamily: resolvedFontCss,
-                          whiteSpace: isMultiLine ? 'pre-wrap' : 'pre',
+                          whiteSpace: isMultiLine || ann.textAlign === 'justify' ? 'normal' : 'pre',
+                          textAlign: ann.textAlign || 'left',
+                          textAlignLast: ann.textAlign === 'justify' ? 'justify' : undefined,
                           lineHeight: 1.12,
                           opacity: ann.opacity,
                         }}

@@ -93,6 +93,7 @@ export interface PdfAnnotation {
   rawFontName?: string;
   fontBold?: boolean;
   fontItalic?: boolean;
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
   author?: string;
   createdAt?: string;
   // Image / Signature data URL (PNG/JPEG)
