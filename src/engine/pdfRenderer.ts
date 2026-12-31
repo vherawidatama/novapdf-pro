@@ -223,6 +223,8 @@ export async function extractPageTextSpans(
       fontSize: Math.round(fontHeight * 10) / 10,
       pageIndex,
       fontFamily: detected.pdfFamily,
+      wordFamily: detected.wordFamily,
+      loadedFontName: detected.loadedName,
       fontBold: detected.bold,
       fontItalic: detected.italic,
       rawFontName: detected.rawName,

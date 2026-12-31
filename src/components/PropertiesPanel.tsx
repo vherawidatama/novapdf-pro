@@ -108,18 +108,48 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       {/* Font Controls */}
       {isTextLike && (
         <div className="prop-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {annotation.rawFontName && (
+            <div
+              style={{
+                fontSize: 11,
+                padding: '4px 8px',
+                borderRadius: 5,
+                background: 'var(--accent-soft)',
+                color: 'var(--accent)',
+                fontWeight: 600,
+              }}
+            >
+              Auto-Detected Font: {annotation.rawFontName}
+            </div>
+          )}
           <div className="field-group">
             <label>Font Family</label>
             <select
               className="select"
-              value={annotation.fontFamily || 'Helvetica'}
-              onChange={(e) =>
-                onUpdate({ fontFamily: e.target.value as PdfAnnotation['fontFamily'] })
-              }
+              value={annotation.cssFontFamily || annotation.fontFamily || 'Arial'}
+              onChange={(e) => {
+                const chosen = e.target.value;
+                const pdfFam: PdfAnnotation['fontFamily'] =
+                  chosen === 'Times New Roman' || chosen === 'Georgia' || chosen === 'Cambria'
+                    ? 'TimesRoman'
+                    : chosen === 'Courier New' || chosen === 'Consolas'
+                      ? 'Courier'
+                      : 'Helvetica';
+                onUpdate({
+                  fontFamily: pdfFam,
+                  cssFontFamily: chosen,
+                  loadedFontName: undefined,
+                });
+              }}
             >
-              <option value="Helvetica">Helvetica / Sans</option>
-              <option value="TimesRoman">Times New Roman / Serif</option>
-              <option value="Courier">Courier / Monospace</option>
+              <option value="Arial">Helvetica / Arial (Sans)</option>
+              <option value="Calibri">Calibri</option>
+              <option value="Segoe UI">Segoe UI</option>
+              <option value="Times New Roman">Times New Roman (Serif)</option>
+              <option value="Georgia">Georgia</option>
+              <option value="Cambria">Cambria</option>
+              <option value="Courier New">Courier New (Mono)</option>
+              <option value="Consolas">Consolas</option>
             </select>
           </div>
           <div className="field-row">

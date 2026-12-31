@@ -528,7 +528,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     type: 'edit-text',
                     x: span.x,
                     y: span.y,
-                    width: Math.min(1 - span.x, Math.max(span.width + 0.02, 0.08)),
+                    width: Math.min(0.96 - span.x, Math.max(span.width + 0.08, 0.92 - span.x)),
                     height: span.height,
                     origX: span.x,
                     origY: span.y,
@@ -541,6 +541,9 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                     text: span.str,
                     fontSize: Math.max(6, Math.min(72, span.fontSize || 11)),
                     fontFamily: span.fontFamily || 'Helvetica',
+                    cssFontFamily: span.wordFamily,
+                    loadedFontName: span.loadedFontName,
+                    rawFontName: span.rawFontName,
                     fontBold: Boolean(span.fontBold),
                     fontItalic: Boolean(span.fontItalic),
                   });
@@ -925,70 +928,82 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                 />
               )}
 
-              {(ann.type === 'text' || ann.type === 'edit-text') && (
-                <div
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    background: 'transparent',
-                    padding: 0,
-                  }}
-                >
-                  {isEditing ? (
-                    <textarea
-                      autoFocus
-                      value={ann.text || ''}
-                      onChange={(e) => onUpdateAnnotation(ann.id, { text: e.target.value })}
-                      onBlur={() => setEditingAnnId(null)}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        padding: 0,
-                        margin: 0,
-                        border: 'none',
-                        outline: 'none',
-                        resize: 'none',
-                        overflow: 'hidden',
-                        background:
-                          ann.type === 'edit-text'
-                            ? ann.coverColor || '#ffffff'
-                            : 'rgba(255,255,255,0.92)',
-                        color: ann.color,
-                        fontSize: (ann.fontSize || 13) * zoom,
-                        lineHeight: 1.12,
-                        fontWeight: ann.fontBold ? 700 : 400,
-                        fontStyle: ann.fontItalic ? 'italic' : 'normal',
-                        fontFamily:
-                          ann.fontFamily === 'TimesRoman'
-                            ? "'Times New Roman', Georgia, serif"
-                            : ann.fontFamily === 'Courier'
-                              ? "'Courier New', Consolas, monospace"
-                              : 'Helvetica, Arial, sans-serif',
-                      }}
-                    />
-                  ) : (
-                    <div
-                      style={{
-                        color: ann.color,
-                        fontSize: (ann.fontSize || 13) * zoom,
-                        fontWeight: ann.fontBold ? 700 : 400,
-                        fontStyle: ann.fontItalic ? 'italic' : 'normal',
-                        fontFamily:
-                          ann.fontFamily === 'TimesRoman'
-                            ? "'Times New Roman', Georgia, serif"
-                            : ann.fontFamily === 'Courier'
-                              ? "'Courier New', Consolas, monospace"
-                              : 'Helvetica, Arial, sans-serif',
-                        whiteSpace: 'pre-wrap',
-                        lineHeight: 1.12,
-                        opacity: ann.opacity,
-                      }}
-                    >
-                      {ann.text}
-                    </div>
-                  )}
-                </div>
-              )}
+              {(ann.type === 'text' || ann.type === 'edit-text') && (() => {
+                const isMultiLine = (ann.text || '').includes('\n');
+                const fontParts: string[] = [];
+                if (ann.loadedFontName) fontParts.push(`"${ann.loadedFontName}"`);
+                if (ann.cssFontFamily) fontParts.push(`"${ann.cssFontFamily}"`);
+                if (ann.fontFamily === 'TimesRoman') {
+                  fontParts.push("'Times New Roman'", 'Georgia', 'serif');
+                } else if (ann.fontFamily === 'Courier') {
+                  fontParts.push("'Courier New'", 'Consolas', 'monospace');
+                } else {
+                  fontParts.push('Helvetica', 'Arial', 'sans-serif');
+                }
+                const resolvedFontCss = fontParts.join(', ');
+
+                return (
+                  <div
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      background: 'transparent',
+                      padding: 0,
+                    }}
+                  >
+                    {isEditing ? (
+                      <textarea
+                        autoFocus
+                        wrap={isMultiLine ? 'soft' : 'off'}
+                        value={ann.text || ''}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          const lineCount = nextVal.split('\n').length;
+                          const baseH = ann.origHeight ?? ann.height;
+                          onUpdateAnnotation(ann.id, {
+                            text: nextVal,
+                            height: lineCount > 1 ? Math.max(baseH * lineCount * 1.05, ann.height) : baseH,
+                          });
+                        }}
+                        onBlur={() => setEditingAnnId(null)}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          padding: 0,
+                          margin: 0,
+                          border: 'none',
+                          outline: 'none',
+                          resize: 'none',
+                          overflow: 'hidden',
+                          whiteSpace: isMultiLine ? 'pre-wrap' : 'pre',
+                          background: 'transparent',
+                          color: ann.color,
+                          fontSize: (ann.fontSize || 13) * zoom,
+                          lineHeight: 1.12,
+                          fontWeight: ann.fontBold ? 700 : 400,
+                          fontStyle: ann.fontItalic ? 'italic' : 'normal',
+                          fontFamily: resolvedFontCss,
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          color: ann.color,
+                          fontSize: (ann.fontSize || 13) * zoom,
+                          fontWeight: ann.fontBold ? 700 : 400,
+                          fontStyle: ann.fontItalic ? 'italic' : 'normal',
+                          fontFamily: resolvedFontCss,
+                          whiteSpace: isMultiLine ? 'pre-wrap' : 'pre',
+                          lineHeight: 1.12,
+                          opacity: ann.opacity,
+                        }}
+                      >
+                        {ann.text}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {ann.type === 'note' && (
                 <div style={{ position: 'relative' }}>

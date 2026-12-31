@@ -3,6 +3,7 @@ import type { PDFPageProxy } from 'pdfjs-dist';
 export interface DetectedFontStyle {
   pdfFamily: 'Helvetica' | 'TimesRoman' | 'Courier';
   wordFamily: string;
+  loadedName?: string;
   bold: boolean;
   italic: boolean;
   rawName: string;
@@ -29,7 +30,7 @@ export function rgbToHex(r: number, g: number, b: number): string {
 
 /**
  * Inspects PDF.js font descriptor (commonObjs) + textContent styles + transform matrix
- * to accurately detect original font family, bold weight, and italic slant.
+ * to accurately detect original font family, loaded embedded font face, bold weight, and italic slant.
  */
 export function detectPdfFontStyle(
   page: PDFPageProxy,
@@ -38,10 +39,14 @@ export function detectPdfFontStyle(
   transform?: number[]
 ): DetectedFontStyle {
   let rawName = '';
+  let loadedName: string | undefined;
   try {
     if (page.commonObjs && page.commonObjs.has(fontKey)) {
-      const obj = page.commonObjs.get(fontKey) as { name?: string; fallbackName?: string } | undefined;
+      const obj = page.commonObjs.get(fontKey) as
+        | { name?: string; fallbackName?: string; loadedName?: string }
+        | undefined;
       rawName = obj?.name || obj?.fallbackName || '';
+      loadedName = obj?.loadedName || fontKey;
     }
   } catch {
     // Font not yet loaded in commonObjs
@@ -70,6 +75,7 @@ export function detectPdfFontStyle(
     pdfFamily = 'TimesRoman';
     if (/georgia/i.test(combined)) wordFamily = 'Georgia';
     else if (/cambria/i.test(combined)) wordFamily = 'Cambria';
+    else if (/garamond/i.test(combined)) wordFamily = 'Garamond';
     else wordFamily = 'Times New Roman';
   } else {
     pdfFamily = 'Helvetica';
@@ -77,12 +83,15 @@ export function detectPdfFontStyle(
     else if (/segoe/i.test(combined)) wordFamily = 'Segoe UI';
     else if (/verdana/i.test(combined)) wordFamily = 'Verdana';
     else if (/tahoma/i.test(combined)) wordFamily = 'Tahoma';
+    else if (/roboto/i.test(combined)) wordFamily = 'Roboto';
+    else if (/inter/i.test(combined)) wordFamily = 'Inter';
     else wordFamily = 'Arial';
   }
 
   return {
     pdfFamily,
     wordFamily,
+    loadedName,
     bold,
     italic,
     rawName: cleanName || fallbackFamily || 'Helvetica',
@@ -180,8 +189,7 @@ export function sampleBoxColors(
 
   if (candidates.length > 0) {
     candidates.sort((a, b) => b.dist - a.dist);
-    // Take top 15% highest-contrast stroke core pixels (avoids anti-aliased fringe)
-    const topCount = Math.max(1, Math.min(candidates.length, Math.ceil(candidates.length * 0.15)));
+    const topCount = Math.max(1, Math.min(candidates.length, Math.ceil(candidates.length * 0.25)));
     const top = candidates.slice(0, topCount);
     tR = median(top.map((p) => p.r));
     tG = median(top.map((p) => p.g));

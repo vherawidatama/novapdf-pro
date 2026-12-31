@@ -88,6 +88,9 @@ export interface PdfAnnotation {
   text?: string;
   fontSize?: number;
   fontFamily?: 'Helvetica' | 'TimesRoman' | 'Courier';
+  cssFontFamily?: string;
+  loadedFontName?: string;
+  rawFontName?: string;
   fontBold?: boolean;
   fontItalic?: boolean;
   author?: string;
@@ -141,6 +144,8 @@ export interface PdfTextSpan {
   fontSize: number;
   pageIndex: number;
   fontFamily?: 'Helvetica' | 'TimesRoman' | 'Courier';
+  wordFamily?: string;
+  loadedFontName?: string;
   fontBold?: boolean;
   fontItalic?: boolean;
   rawFontName?: string;
