@@ -21,7 +21,7 @@
 ## Download Installer Windows (`.exe`)
 
 Setiap push ke branch `main` otomatis menjalankan GitHub Actions (`Build Windows Installer (.exe)`) di runner `windows-latest` yang menghasilkan dua file siap pakai:
-1. **`NovaPDF Pro-1.0.0-x64-nsis.exe`** — Installer Windows penuh (Start Menu, Desktop Shortcut, dan asosiasi file `.pdf`).
+1. **`NovaPDF Pro-Setup-1.0.0-x64.exe`** — Installer Windows penuh (Start Menu, Desktop Shortcut, dan asosiasi file `.pdf`).
 2. **`NovaPDF Pro-1.0.0-x64-Portable.exe`** — Versi portabel (langsung klik dua kali tanpa install).
 
 Buka tab **Actions** → pilih run terbaru **Build Windows Installer (.exe)** → download artifact **`NovaPDF-Pro-Windows-x64`**.
