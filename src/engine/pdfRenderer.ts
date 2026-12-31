@@ -8,6 +8,7 @@ import type {
   PdfTextSpan,
   SearchMatch,
 } from '../types/pdf';
+import { detectPdfFontStyle } from './pdfStyleDetector';
 
 // Initialize PDF.js worker from an in-memory Blob so it works 100% offline under
 // Electron file:// (no file:// CORS block) and in sandboxed browser environments.
@@ -197,6 +198,8 @@ export async function extractPageTextSpans(
   const textContent = await page.getTextContent();
   const spans: PdfTextSpan[] = [];
 
+  const styles = textContent.styles as Record<string, { fontFamily?: string }> | undefined;
+
   for (const item of textContent.items) {
     if (!('str' in item) || !item.str.trim()) continue;
     const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
@@ -204,6 +207,12 @@ export async function extractPageTextSpans(
     const x = tx[4];
     const y = tx[5] - fontHeight * 0.88;
     const width = Math.max(item.width * (viewport.scale || 1), fontHeight * 0.4);
+    const detected = detectPdfFontStyle(
+      page,
+      item.fontName,
+      styles?.[item.fontName],
+      item.transform
+    );
 
     spans.push({
       str: item.str,
@@ -213,6 +222,10 @@ export async function extractPageTextSpans(
       height: Math.min(1, (fontHeight * 1.15) / viewport.height),
       fontSize: Math.round(fontHeight),
       pageIndex,
+      fontFamily: detected.pdfFamily,
+      fontBold: detected.bold,
+      fontItalic: detected.italic,
+      rawFontName: detected.rawName,
     });
   }
 

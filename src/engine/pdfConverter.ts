@@ -1,25 +1,34 @@
+import * as pdfjsLib from 'pdfjs-dist';
 import { PDFDocument, StandardFonts, rgb } from '@cantoo/pdf-lib';
 import {
   Document,
-  HeadingLevel,
+  FrameAnchorType,
+  FrameWrap,
+  HorizontalPositionRelativeFrom,
   ImageRun,
+  LineRuleType,
   Packer,
   PageBreak,
+  PageOrientation,
   Paragraph,
   Table,
   TableCell,
   TableRow,
   TextRun,
+  TextWrappingType,
+  VerticalPositionRelativeFrom,
   WidthType,
+  type ISectionOptions,
 } from 'docx';
 import * as XLSX from 'xlsx';
 import mammoth from 'mammoth';
 import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
 import type { CompressOptions } from '../types/pdf';
 import { loadPdfProxy } from './pdfRenderer';
+import { detectPdfFontStyle, sampleBoxColors } from './pdfStyleDetector';
 import { parsePageRange } from '../utils/id';
 
-export type DocxConversionMode = 'smart-ocr' | 'visual' | 'hybrid' | 'text-only';
+export type DocxConversionMode = 'exact-editable' | 'flowing' | 'visual';
 export type OcrLang = 'eng+ind' | 'ind' | 'eng';
 
 export interface DocxExportOptions {
@@ -30,48 +39,119 @@ export interface DocxExportOptions {
   onProgress?: (current: number, total: number, status?: string) => void;
 }
 
-interface LineItem {
+interface PositionedSpan {
   text: string;
+  // Coordinates in PDF points (top-left origin)
   x: number;
   y: number;
+  width: number;
+  height: number;
   fontSize: number;
+  wordFamily: string;
+  bold: boolean;
+  italic: boolean;
+  textHex?: string;
+  bgRgb?: [number, number, number];
 }
 
-async function extractStructuredLinesFromPage(
-  page: Awaited<ReturnType<Awaited<ReturnType<typeof loadPdfProxy>>['getPage']>>
-): Promise<LineItem[][]> {
+type PdfPage = Awaited<ReturnType<Awaited<ReturnType<typeof loadPdfProxy>>['getPage']>>;
+
+async function extractPositionedSpansFromPage(page: PdfPage): Promise<PositionedSpan[]> {
   const viewport = page.getViewport({ scale: 1 });
   const textContent = await page.getTextContent();
+  const styles = textContent.styles as Record<string, { fontFamily?: string }> | undefined;
 
-  const items: LineItem[] = [];
+  const spans: PositionedSpan[] = [];
   for (const raw of textContent.items) {
     if (!('str' in raw) || !raw.str.trim()) continue;
-    const x = raw.transform[4];
-    const y = viewport.height - raw.transform[5];
-    const fontSize = Math.abs(raw.transform[0]) || Math.abs(raw.height) || 11;
-    items.push({ text: raw.str, x, y, fontSize });
-  }
+    const tx = pdfjsLib.Util.transform(viewport.transform, raw.transform);
+    const fontSize = Math.hypot(tx[2], tx[3]) || Math.abs(raw.height) || 11;
+    const x = tx[4];
+    const y = tx[5] - fontSize * 0.88;
+    const width = Math.max(raw.width || fontSize * raw.str.length * 0.5, fontSize * 0.4);
+    const height = fontSize * 1.15;
+    const style = detectPdfFontStyle(page, raw.fontName, styles?.[raw.fontName], raw.transform);
 
-  items.sort((a, b) => a.y - b.y || a.x - b.x);
-  const rows: LineItem[][] = [];
-  for (const item of items) {
-    const lastRow = rows[rows.length - 1];
-    if (lastRow && Math.abs(lastRow[0].y - item.y) <= Math.max(4, item.fontSize * 0.45)) {
-      lastRow.push(item);
-    } else {
-      rows.push([item]);
-    }
+    spans.push({
+      text: raw.str,
+      x: Math.max(0, x),
+      y: Math.max(0, y),
+      width,
+      height,
+      fontSize,
+      wordFamily: style.wordFamily,
+      bold: style.bold,
+      italic: style.italic,
+    });
   }
-  rows.forEach((r) => r.sort((a, b) => a.x - b.x));
-  return rows;
+  return spans;
 }
 
-async function renderPageToPngData(
-  page: Awaited<ReturnType<Awaited<ReturnType<typeof loadPdfProxy>>['getPage']>>,
+/**
+ * Groups individual PDF text glyphs/spans into clean horizontal segments.
+ * Preserves column gaps (e.g. tables) and style changes as separate segments so exact
+ * X/Y alignment and mixed formatting are faithfully preserved.
+ */
+function groupSpansIntoSegments(spans: PositionedSpan[]): PositionedSpan[] {
+  if (spans.length === 0) return [];
+  const sorted = [...spans].sort((a, b) => a.y - b.y || a.x - b.x);
+
+  // 1. Group into horizontal lines
+  const rows: PositionedSpan[][] = [];
+  for (const sp of sorted) {
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && Math.abs(lastRow[0].y - sp.y) <= Math.max(3.5, sp.fontSize * 0.42)) {
+      lastRow.push(sp);
+    } else {
+      rows.push([sp]);
+    }
+  }
+
+  // 2. Within each row, merge contiguous spans with matching style and small gap
+  const segments: PositionedSpan[] = [];
+  for (const row of rows) {
+    row.sort((a, b) => a.x - b.x);
+    let current: PositionedSpan | null = null;
+
+    for (const sp of row) {
+      if (!current) {
+        current = { ...sp };
+        continue;
+      }
+      const gap = sp.x - (current.x + current.width);
+      const sameStyle =
+        current.wordFamily === sp.wordFamily &&
+        current.bold === sp.bold &&
+        current.italic === sp.italic &&
+        Math.abs(current.fontSize - sp.fontSize) <= 1.2;
+
+      const maxMergeGap = Math.max(14, current.fontSize * 1.45);
+      if (sameStyle && gap <= maxMergeGap && gap >= -current.fontSize * 0.6) {
+        const needsSpace =
+          gap > current.fontSize * 0.16 &&
+          !current.text.endsWith(' ') &&
+          !sp.text.startsWith(' ');
+        current.text = needsSpace ? `${current.text} ${sp.text}` : `${current.text}${sp.text}`;
+        const rightEdge = Math.max(current.x + current.width, sp.x + sp.width);
+        current.width = rightEdge - current.x;
+        current.height = Math.max(current.height, sp.height);
+        current.y = Math.min(current.y, sp.y);
+      } else {
+        segments.push(current);
+        current = { ...sp };
+      }
+    }
+    if (current) segments.push(current);
+  }
+
+  return segments;
+}
+
+async function renderPageCanvas(
+  page: PdfPage,
   scale: number
 ): Promise<{
   canvas: HTMLCanvasElement;
-  pngBytes: Uint8Array;
   baseWidth: number;
   baseHeight: number;
 }> {
@@ -80,35 +160,62 @@ async function renderPageToPngData(
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(renderVp.width));
   canvas.height = Math.max(1, Math.floor(renderVp.height));
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (ctx) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, viewport: renderVp }).promise;
   }
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
-  const pngBytes = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
-  return { canvas, pngBytes, baseWidth: baseVp.width, baseHeight: baseVp.height };
+  return { canvas, baseWidth: baseVp.width, baseHeight: baseVp.height };
 }
 
-function splitRowIntoCells(row: LineItem[]): string[] {
+async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/png')
+  );
+  return blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
+}
+
+function splitRowIntoCells(row: PositionedSpan[]): string[] {
   const cells: string[] = [];
   let currentCell = '';
-  let prevX = -1;
+  let prevRight = -1;
   for (const item of row) {
-    if (prevX >= 0 && item.x - prevX > 28) {
+    if (prevRight >= 0 && item.x - prevRight > 24) {
       cells.push(currentCell.trim());
       currentCell = item.text;
     } else {
       currentCell = currentCell ? `${currentCell} ${item.text}` : item.text;
     }
-    prevX = item.x + item.text.length * item.fontSize * 0.45;
+    prevRight = item.x + item.width;
   }
   if (currentCell.trim()) cells.push(currentCell.trim());
   return cells;
 }
 
-function buildDocxElementsFromRows(rows: LineItem[][]): (Paragraph | Table)[] {
+function ensureDarkReadableHex(hex: string): string {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16) || 0;
+  const g = parseInt(clean.slice(2, 4), 16) || 0;
+  const b = parseInt(clean.slice(4, 6), 16) || 0;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  // In flowing mode (white Word paper), prevent invisible light/white text
+  return lum > 205 ? '141922' : clean;
+}
+
+function buildFlowingElements(spans: PositionedSpan[]): (Paragraph | Table)[] {
+  const sorted = [...spans].sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows: PositionedSpan[][] = [];
+  for (const sp of sorted) {
+    const last = rows[rows.length - 1];
+    if (last && Math.abs(last[0].y - sp.y) <= Math.max(4, sp.fontSize * 0.45)) {
+      last.push(sp);
+    } else {
+      rows.push([sp]);
+    }
+  }
+  rows.forEach((r) => r.sort((a, b) => a.x - b.x));
+
   const elements: (Paragraph | Table)[] = [];
   let tableBuffer: string[][] = [];
 
@@ -127,8 +234,10 @@ function buildDocxElementsFromRows(rows: LineItem[][]): (Paragraph | Table)[] {
                     children: [
                       new TextRun({
                         text: cellText,
+                        font: 'Arial',
                         bold: rIdx === 0,
                         size: 20,
+                        color: '1E293B',
                       }),
                     ],
                   }),
@@ -147,7 +256,14 @@ function buildDocxElementsFromRows(rows: LineItem[][]): (Paragraph | Table)[] {
     } else {
       elements.push(
         new Paragraph({
-          children: [new TextRun({ text: tableBuffer[0].join('   '), size: 22 })],
+          children: [
+            new TextRun({
+              text: tableBuffer[0].join('   '),
+              font: 'Arial',
+              size: 21,
+              color: '1E293B',
+            }),
+          ],
           spacing: { after: 100 },
         })
       );
@@ -170,77 +286,32 @@ function buildDocxElementsFromRows(rows: LineItem[][]): (Paragraph | Table)[] {
       .trim();
     if (!lineText) continue;
 
+    const lead = row[0];
     const maxFont = Math.max(...row.map((i) => i.fontSize));
-    if (maxFont >= 18) {
-      elements.push(
-        new Paragraph({
-          heading: HeadingLevel.HEADING_1,
-          children: [new TextRun({ text: lineText, bold: true, size: Math.round(maxFont * 2) })],
-          spacing: { before: 160, after: 100 },
-        })
-      );
-    } else if (maxFont >= 14) {
-      elements.push(
-        new Paragraph({
-          heading: HeadingLevel.HEADING_2,
-          children: [new TextRun({ text: lineText, bold: true, size: Math.round(maxFont * 2) })],
-          spacing: { before: 120, after: 80 },
-        })
-      );
-    } else {
-      elements.push(
-        new Paragraph({
-          children: [new TextRun({ text: lineText, size: Math.max(18, Math.round(maxFont * 2)) })],
-          spacing: { after: 100 },
-        })
-      );
-    }
+    const color = lead.textHex ? ensureDarkReadableHex(lead.textHex) : '141922';
+
+    elements.push(
+      new Paragraph({
+        children: [
+          new TextRun({
+            text: lineText,
+            font: lead.wordFamily || 'Arial',
+            size: Math.max(18, Math.round(maxFont * 2)),
+            bold: lead.bold || maxFont >= 14,
+            italics: lead.italic,
+            color,
+          }),
+        ],
+        spacing: {
+          before: maxFont >= 14 ? 140 : 0,
+          after: maxFont >= 14 ? 90 : 80,
+        },
+      })
+    );
   }
 
   flushTable();
   return elements;
-}
-
-function buildImageParagraph(
-  pngBytes: Uint8Array,
-  baseWidth: number,
-  baseHeight: number
-): Paragraph {
-  // Fit nicely inside standard A4 Word body width (~600px at 96 DPI)
-  const maxW = 600;
-  const maxH = 840;
-  const scale = Math.min(maxW / Math.max(baseWidth, 1), maxH / Math.max(baseHeight, 1));
-  const width = Math.max(120, Math.round(baseWidth * scale));
-  const height = Math.max(120, Math.round(baseHeight * scale));
-  return new Paragraph({
-    children: [
-      new ImageRun({
-        type: 'png',
-        data: pngBytes,
-        transformation: { width, height },
-      }),
-    ],
-    spacing: { after: 120 },
-  });
-}
-
-async function extractStructuredLines(
-  bytes: Uint8Array,
-  pageRange = 'all',
-  password?: string
-): Promise<{ pageNumber: number; lines: LineItem[][] }[]> {
-  const proxy = await loadPdfProxy(bytes, password);
-  const indices = parsePageRange(pageRange, proxy.numPages);
-  const result: { pageNumber: number; lines: LineItem[][] }[] = [];
-
-  for (const idx of indices) {
-    const page = await proxy.getPage(idx + 1);
-    const rows = await extractStructuredLinesFromPage(page);
-    result.push({ pageNumber: idx + 1, lines: rows });
-  }
-
-  await proxy.destroy();
-  return result;
 }
 
 export async function convertPdfToDocx(
@@ -250,15 +321,14 @@ export async function convertPdfToDocx(
 ): Promise<Uint8Array> {
   const opts: DocxExportOptions =
     typeof optionsOrRange === 'string'
-      ? { pageRange: optionsOrRange, password: legacyPassword, mode: 'smart-ocr' }
+      ? { pageRange: optionsOrRange, password: legacyPassword, mode: 'exact-editable' }
       : optionsOrRange;
 
-  const mode: DocxConversionMode = opts.mode || 'smart-ocr';
+  const mode: DocxConversionMode = opts.mode || 'exact-editable';
   const ocrLanguage: OcrLang = opts.ocrLanguage || 'eng+ind';
   const proxy = await loadPdfProxy(bytes, opts.password);
   const indices = parsePageRange(opts.pageRange || 'all', proxy.numPages);
 
-  const children: (Paragraph | Table)[] = [];
   let ocrWorker: TesseractWorker | null = null;
   let activePageSeq = 0;
 
@@ -269,117 +339,263 @@ export async function convertPdfToDocx(
       logger: (m) => {
         if (m.status) {
           const pct = typeof m.progress === 'number' ? ` (${Math.round(m.progress * 100)}%)` : '';
-          opts.onProgress?.(activePageSeq + 1, indices.length, `OCR Page ${activePageSeq + 1}: ${m.status}${pct}`);
+          opts.onProgress?.(
+            activePageSeq + 1,
+            indices.length,
+            `OCR Page ${activePageSeq + 1}: ${m.status}${pct}`
+          );
         }
       },
     });
     return ocrWorker;
   };
 
+  const sections: ISectionOptions[] = [];
+  const flowingChildren: (Paragraph | Table)[] = [];
+
   try {
     for (let i = 0; i < indices.length; i++) {
       activePageSeq = i;
       const idx = indices[i];
-      if (i > 0) {
-        children.push(new Paragraph({ children: [new PageBreak()] }));
-      }
-
       const page = await proxy.getPage(idx + 1);
       opts.onProgress?.(i + 1, indices.length, `Processing page ${idx + 1} of ${proxy.numPages}...`);
 
+      // Render high-res canvas (180 DPI = 2.5x PDF points)
+      const renderScale = 2.5;
+      const { canvas: canvasFull, baseWidth, baseHeight } = await renderPageCanvas(page, renderScale);
+      const fullCtx = canvasFull.getContext('2d', { willReadFrequently: true });
+
+      const pageSizeProps = {
+        page: {
+          size: {
+            width: Math.round(baseWidth * 20),
+            height: Math.round(baseHeight * 20),
+            orientation:
+              baseWidth > baseHeight ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+          },
+          margin: { top: 0, right: 0, bottom: 0, left: 0, header: 0, footer: 0, gutter: 0 },
+        },
+      };
+
+      // Mode 3: Pure Exact Visual Snapshot (Full-page PNG per section)
       if (mode === 'visual') {
-        const rendered = await renderPageToPngData(page, 2.2);
-        if (rendered.pngBytes.byteLength > 0) {
-          children.push(buildImageParagraph(rendered.pngBytes, rendered.baseWidth, rendered.baseHeight));
-        }
+        const pngBytes = await canvasToPngBytes(canvasFull);
+        sections.push({
+          properties: pageSizeProps,
+          children: [
+            new Paragraph({
+              spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT },
+              children: [
+                new ImageRun({
+                  type: 'png',
+                  data: pngBytes,
+                  transformation: {
+                    width: Math.round((baseWidth * 96) / 72),
+                    height: Math.round((baseHeight * 96) / 72),
+                  },
+                  floating: {
+                    horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: 0 },
+                    verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: 0 },
+                    behindDocument: true,
+                    allowOverlap: true,
+                    wrap: { type: TextWrappingType.NONE },
+                  },
+                }),
+              ],
+            }),
+          ],
+        });
         continue;
       }
 
-      const rows = await extractStructuredLinesFromPage(page);
-      const totalChars = rows.reduce(
-        (acc, r) => acc + r.reduce((s, item) => s + item.text.trim().length, 0),
-        0
-      );
+      // Extract digital text spans (after page.render so commonObjs font metadata is loaded!)
+      const rawSpans = await extractPositionedSpansFromPage(page);
+      const totalChars = rawSpans.reduce((sum, s) => sum + s.text.trim().length, 0);
 
-      if (mode === 'hybrid') {
-        const rendered = await renderPageToPngData(page, 1.8);
-        if (rendered.pngBytes.byteLength > 0) {
-          children.push(buildImageParagraph(rendered.pngBytes, rendered.baseWidth, rendered.baseHeight));
-        }
-        if (totalChars >= 15) {
-          children.push(...buildDocxElementsFromRows(rows));
-        } else {
-          try {
-            const worker = await ensureOcrWorker();
-            const { data } = await worker.recognize(rendered.canvas);
-            const ocrLines = data.text
-              .split(/\r?\n/)
-              .map((l) => l.trim())
-              .filter(Boolean);
-            for (const line of ocrLines) {
-              children.push(
-                new Paragraph({
-                  children: [new TextRun({ text: line, size: 22 })],
-                  spacing: { after: 90 },
-                })
-              );
+      let segments: PositionedSpan[] = [];
+      if (totalChars >= 15) {
+        segments = groupSpansIntoSegments(rawSpans);
+      } else {
+        // Scanned / Image-only PDF page: run coordinate-aware Auto-OCR
+        opts.onProgress?.(
+          i + 1,
+          indices.length,
+          `Page ${idx + 1} is an image/scan — running coordinate Auto-OCR (${ocrLanguage})...`
+        );
+        try {
+          const worker = await ensureOcrWorker();
+          const { data } = await worker.recognize(canvasFull, {}, { blocks: true });
+          const blocks = data.blocks || [];
+          for (const block of blocks) {
+            for (const para of block.paragraphs || []) {
+              for (const line of para.lines || []) {
+                const text = (line.text || '').replace(/\s+/g, ' ').trim();
+                if (!text || !line.bbox) continue;
+                const { x0, y0, x1, y1 } = line.bbox;
+                const wPt = (x1 - x0) / renderScale;
+                const hPt = (y1 - y0) / renderScale;
+                if (wPt <= 2 || hPt <= 2) continue;
+                segments.push({
+                  text,
+                  x: x0 / renderScale,
+                  y: y0 / renderScale,
+                  width: wPt,
+                  height: hPt,
+                  fontSize: Math.max(8, Math.min(48, hPt * 0.78)),
+                  wordFamily: 'Arial',
+                  bold: hPt >= 16,
+                  italic: false,
+                });
+              }
             }
-          } catch {
-            // Keep visual image even if OCR fails (e.g. offline without cached lang data)
           }
+        } catch {
+          // Offline or OCR failed -> keep full background visual image cleanly
+          segments = [];
         }
-        continue;
       }
 
-      if (totalChars >= 15 || mode === 'text-only') {
-        if (rows.length > 0) {
-          children.push(...buildDocxElementsFromRows(rows));
+      // Sample true rendered foreground & background colors for every segment
+      if (fullCtx) {
+        for (const seg of segments) {
+          const sampled = sampleBoxColors(
+            fullCtx,
+            canvasFull.width,
+            canvasFull.height,
+            seg.x * renderScale,
+            seg.y * renderScale,
+            seg.width * renderScale,
+            seg.height * renderScale
+          );
+          seg.textHex = sampled.textHex;
+          seg.bgRgb = sampled.bgRgb;
+        }
+      }
+
+      // Mode 2: Flowing Reflowable Document
+      if (mode === 'flowing') {
+        if (i > 0) {
+          flowingChildren.push(new Paragraph({ children: [new PageBreak()] }));
+        }
+        if (segments.length > 0) {
+          flowingChildren.push(...buildFlowingElements(segments));
         } else {
-          // Even in text-only mode, embed the page image so user never gets an empty placeholder
-          const rendered = await renderPageToPngData(page, 2.0);
-          if (rendered.pngBytes.byteLength > 0) {
-            children.push(buildImageParagraph(rendered.pngBytes, rendered.baseWidth, rendered.baseHeight));
-          }
+          const pngBytes = await canvasToPngBytes(canvasFull);
+          const scaleToBody = Math.min(600 / Math.max(baseWidth, 1), 840 / Math.max(baseHeight, 1));
+          flowingChildren.push(
+            new Paragraph({
+              children: [
+                new ImageRun({
+                  type: 'png',
+                  data: pngBytes,
+                  transformation: {
+                    width: Math.round(baseWidth * scaleToBody),
+                    height: Math.round(baseHeight * scaleToBody),
+                  },
+                }),
+              ],
+            })
+          );
         }
         continue;
       }
 
-      // smart-ocr mode on a scanned / image-based PDF page (< 15 digital text chars)
-      opts.onProgress?.(
-        i + 1,
-        indices.length,
-        `Page ${idx + 1} is an image/scan — running Auto-OCR (${ocrLanguage})...`
-      );
-      const rendered = await renderPageToPngData(page, 2.2);
-      let ocrSucceeded = false;
-
-      try {
-        const worker = await ensureOcrWorker();
-        const { data } = await worker.recognize(rendered.canvas);
-        const ocrParagraphs = data.text
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-
-        if (ocrParagraphs.length > 0) {
-          ocrSucceeded = true;
-          for (const line of ocrParagraphs) {
-            children.push(
-              new Paragraph({
-                children: [new TextRun({ text: line, size: 22 })],
-                spacing: { after: 100 },
-              })
-            );
-          }
+      // Mode 1 (DEFAULT): Exact Layout + Editable Text (Nitro-Style)
+      // Create text-free background layer by cleanly painting out each text box with its local sampled bgRgb
+      const canvasBg = document.createElement('canvas');
+      canvasBg.width = canvasFull.width;
+      canvasBg.height = canvasFull.height;
+      const bgCtx = canvasBg.getContext('2d');
+      if (bgCtx) {
+        bgCtx.drawImage(canvasFull, 0, 0);
+        for (const seg of segments) {
+          const [r, g, b] = seg.bgRgb || [255, 255, 255];
+          const pxX = Math.max(0, seg.x * renderScale - 1.5);
+          const pxY = Math.max(0, seg.y * renderScale - 1.5);
+          const pxW = Math.min(canvasBg.width - pxX, seg.width * renderScale + 3.5);
+          const pxH = Math.min(canvasBg.height - pxY, seg.height * renderScale + 3.0);
+          bgCtx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+          bgCtx.fillRect(pxX, pxY, pxW, pxH);
         }
-      } catch {
-        ocrSucceeded = false;
       }
 
-      // If page is purely graphic / photo or OCR unavailable offline, embed crisp page image instead of blank page
-      if (!ocrSucceeded && rendered.pngBytes.byteLength > 0) {
-        children.push(buildImageParagraph(rendered.pngBytes, rendered.baseWidth, rendered.baseHeight));
+      const bgPngBytes = await canvasToPngBytes(canvasBg);
+      const sectionChildren: Paragraph[] = [
+        // Anchor paragraph holding the exact edge-to-edge text-free visual background behind text
+        new Paragraph({
+          spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT },
+          children: [
+            new ImageRun({
+              type: 'png',
+              data: bgPngBytes,
+              transformation: {
+                width: Math.round((baseWidth * 96) / 72),
+                height: Math.round((baseHeight * 96) / 72),
+              },
+              floating: {
+                horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: 0 },
+                verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: 0 },
+                behindDocument: true,
+                allowOverlap: true,
+                wrap: { type: TextWrappingType.NONE },
+              },
+            }),
+          ],
+        }),
+      ];
+
+      // Add every editable text segment as a transparent Word frame at its exact (x, y) position
+      const usedPositions = new Set<string>();
+      for (const seg of segments) {
+        const xTwips = Math.max(0, Math.round(seg.x * 20));
+        let yTwips = Math.max(0, Math.round(Math.max(0, seg.y - seg.fontSize * 0.08) * 20));
+        while (usedPositions.has(`${xTwips}_${yTwips}`)) {
+          yTwips += 2;
+        }
+        usedPositions.add(`${xTwips}_${yTwips}`);
+
+        const maxAvailableW = Math.max(240, Math.round((baseWidth - seg.x) * 20) - 40);
+        const frameW = Math.min(
+          maxAvailableW,
+          Math.max(240, Math.round((seg.width + seg.fontSize * 1.45) * 20))
+        );
+
+        sectionChildren.push(
+          new Paragraph({
+            frame: {
+              type: 'absolute',
+              position: { x: xTwips, y: yTwips },
+              width: frameW,
+              anchor: {
+                horizontal: FrameAnchorType.PAGE,
+                vertical: FrameAnchorType.PAGE,
+              },
+              wrap: FrameWrap.NONE,
+            },
+            spacing: {
+              before: 0,
+              after: 0,
+              line: Math.max(160, Math.round(seg.fontSize * 20 * 1.12)),
+              lineRule: LineRuleType.EXACT,
+            },
+            children: [
+              new TextRun({
+                text: seg.text,
+                font: seg.wordFamily || 'Arial',
+                size: Math.max(12, Math.round(seg.fontSize * 2)),
+                bold: seg.bold,
+                italics: seg.italic,
+                color: (seg.textHex || '#141922').replace('#', ''),
+              }),
+            ],
+          })
+        );
       }
+
+      sections.push({
+        properties: pageSizeProps,
+        children: sectionChildren,
+      });
     }
   } finally {
     if (ocrWorker) {
@@ -389,11 +605,18 @@ export async function convertPdfToDocx(
   }
 
   opts.onProgress?.(indices.length, indices.length, 'Building Word (.docx) file...');
+
   const doc = new Document({
     creator: 'NovaPDF Pro',
-    description: 'Converted from PDF by NovaPDF Pro',
-    sections: [{ children: children.length > 0 ? children : [new Paragraph('')] }],
+    description: 'Converted from PDF with Exact Layout Preservation by NovaPDF Pro',
+    sections:
+      mode === 'flowing'
+        ? [{ children: flowingChildren.length > 0 ? flowingChildren : [new Paragraph('')] }]
+        : sections.length > 0
+          ? sections
+          : [{ children: [new Paragraph('')] }],
   });
+
   const arrayBuffer = await Packer.toArrayBuffer(doc);
   return new Uint8Array(arrayBuffer);
 }
@@ -403,20 +626,42 @@ export async function convertPdfToXlsx(
   pageRange = 'all',
   password?: string
 ): Promise<Uint8Array> {
-  const pages = await extractStructuredLines(bytes, pageRange, password);
+  const proxy = await loadPdfProxy(bytes, password);
+  const indices = parsePageRange(pageRange, proxy.numPages);
   const wb = XLSX.utils.book_new();
 
-  for (const pageData of pages) {
-    const aoa: string[][] = [];
-    for (const row of pageData.lines) {
-      const cells = splitRowIntoCells(row);
-      if (cells.length > 0) {
-        aoa.push(cells);
-      }
-    }
+  try {
+    for (const idx of indices) {
+      const page = await proxy.getPage(idx + 1);
+      const rawSpans = await extractPositionedSpansFromPage(page);
+      const sorted = [...rawSpans].sort((a, b) => a.y - b.y || a.x - b.x);
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa.length > 0 ? aoa : [['(No selectable text detected on page — run OCR first for scanned tables)']]);
-    XLSX.utils.book_append_sheet(wb, ws, `Page_${pageData.pageNumber}`);
+      const rows: PositionedSpan[][] = [];
+      for (const sp of sorted) {
+        const last = rows[rows.length - 1];
+        if (last && Math.abs(last[0].y - sp.y) <= Math.max(4, sp.fontSize * 0.45)) {
+          last.push(sp);
+        } else {
+          rows.push([sp]);
+        }
+      }
+
+      const aoa: string[][] = [];
+      for (const row of rows) {
+        row.sort((a, b) => a.x - b.x);
+        const cells = splitRowIntoCells(row);
+        if (cells.length > 0) aoa.push(cells);
+      }
+
+      const ws = XLSX.utils.aoa_to_sheet(
+        aoa.length > 0
+          ? aoa
+          : [['(No selectable text detected on page — run OCR first for scanned tables)']]
+      );
+      XLSX.utils.book_append_sheet(wb, ws, `Page_${idx + 1}`);
+    }
+  } finally {
+    await proxy.destroy();
   }
 
   const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
@@ -428,13 +673,39 @@ export async function convertPdfToText(
   pageRange = 'all',
   password?: string
 ): Promise<string> {
-  const pages = await extractStructuredLines(bytes, pageRange, password);
-  return pages
-    .map((p) => {
-      const body = p.lines.map((row) => row.map((i) => i.text).join(' ')).join('\n');
-      return `=== Page ${p.pageNumber} ===\n${body}`;
-    })
-    .join('\n\n');
+  const proxy = await loadPdfProxy(bytes, password);
+  const indices = parsePageRange(pageRange, proxy.numPages);
+  const chunks: string[] = [];
+
+  try {
+    for (const idx of indices) {
+      const page = await proxy.getPage(idx + 1);
+      const rawSpans = await extractPositionedSpansFromPage(page);
+      const sorted = [...rawSpans].sort((a, b) => a.y - b.y || a.x - b.x);
+      const rows: PositionedSpan[][] = [];
+      for (const sp of sorted) {
+        const last = rows[rows.length - 1];
+        if (last && Math.abs(last[0].y - sp.y) <= Math.max(4, sp.fontSize * 0.45)) {
+          last.push(sp);
+        } else {
+          rows.push([sp]);
+        }
+      }
+      const body = rows
+        .map((r) =>
+          r
+            .sort((a, b) => a.x - b.x)
+            .map((i) => i.text)
+            .join(' ')
+        )
+        .join('\n');
+      chunks.push(`=== Page ${idx + 1} ===\n${body}`);
+    }
+  } finally {
+    await proxy.destroy();
+  }
+
+  return chunks.join('\n\n');
 }
 
 export async function convertPdfToImages(

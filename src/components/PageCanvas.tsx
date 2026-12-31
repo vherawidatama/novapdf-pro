@@ -15,6 +15,7 @@ import {
   extractPageTextSpans,
   renderPageToCanvas,
 } from '../engine/pdfRenderer';
+import { sampleBoxColors } from '../engine/pdfStyleDetector';
 import { createId } from '../utils/id';
 
 interface PageCanvasProps {
@@ -481,7 +482,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
             <div
               key={`span_${idx}`}
               className="edit-text-hotspot"
-              title={`Click to edit: "${span.str}"`}
+              title={`Click to edit (${span.rawFontName || span.fontFamily || 'Auto'} ${span.fontSize}pt${span.fontBold ? ' Bold' : ''}${span.fontItalic ? ' Italic' : ''}): "${span.str}"`}
               style={{
                 left: `${span.x * 100}%`,
                 top: `${span.y * 100}%`,
@@ -490,6 +491,23 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
               }}
               onClick={(e) => {
                 e.stopPropagation();
+                let sampledTextColor = '#111827';
+                let sampledBgColor = '#ffffff';
+                const canvas = canvasRef.current;
+                const ctx = canvas?.getContext('2d');
+                if (canvas && ctx) {
+                  const colors = sampleBoxColors(
+                    ctx,
+                    canvas.width,
+                    canvas.height,
+                    span.x * canvas.width,
+                    span.y * canvas.height,
+                    span.width * canvas.width,
+                    span.height * canvas.height
+                  );
+                  sampledTextColor = colors.textHex;
+                  sampledBgColor = colors.bgHex;
+                }
                 const id = createId('edittxt');
                 onAddAnnotation({
                   id,
@@ -499,13 +517,15 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   y: span.y,
                   width: Math.max(span.width + 0.04, 0.16),
                   height: Math.max(span.height + 0.008, 0.028),
-                  color: '#111827',
-                  coverColor: '#ffffff',
+                  color: sampledTextColor,
+                  coverColor: sampledBgColor,
                   opacity: 1,
                   strokeWidth: 1,
                   text: span.str,
-                  fontSize: Math.max(9, Math.min(28, span.fontSize || 11)),
-                  fontFamily: 'Helvetica',
+                  fontSize: Math.max(8, Math.min(48, span.fontSize || 11)),
+                  fontFamily: span.fontFamily || 'Helvetica',
+                  fontBold: Boolean(span.fontBold),
+                  fontItalic: Boolean(span.fontItalic),
                 });
                 onSelectAnnotation(id);
                 setEditingAnnId(id);
@@ -839,7 +859,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                         border: 'none',
                         outline: 'none',
                         resize: 'none',
-                        background: 'rgba(255,255,255,0.92)',
+                        background:
+                          ann.type === 'edit-text'
+                            ? ann.coverColor || '#ffffff'
+                            : 'rgba(255,255,255,0.92)',
                         color: ann.color,
                         fontSize: (ann.fontSize || 13) * zoom,
                         fontWeight: ann.fontBold ? 700 : 400,

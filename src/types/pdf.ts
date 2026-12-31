@@ -136,6 +136,10 @@ export interface PdfTextSpan {
   height: number;
   fontSize: number;
   pageIndex: number;
+  fontFamily?: 'Helvetica' | 'TimesRoman' | 'Courier';
+  fontBold?: boolean;
+  fontItalic?: boolean;
+  rawFontName?: string;
 }
 
 export interface SearchMatch {

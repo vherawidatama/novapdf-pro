@@ -32,7 +32,7 @@ export const ConvertModal: React.FC<{
 }> = ({ initialPreset, hasDoc, onClose, onRunExport, onImportToPdf }) => {
   const [preset, setPreset] = useState<ConvertPreset>(initialPreset);
   const [pageRange, setPageRange] = useState('all');
-  const [docxMode, setDocxMode] = useState<DocxConversionMode>('smart-ocr');
+  const [docxMode, setDocxMode] = useState<DocxConversionMode>('exact-editable');
   const [ocrLanguage, setOcrLanguage] = useState<OcrLang>('eng+ind');
   const [imageFormat, setImageFormat] = useState<'png' | 'jpeg'>('png');
   const [dpi, setDpi] = useState(150);
@@ -141,22 +141,19 @@ export const ConvertModal: React.FC<{
                       disabled={busy}
                       onChange={(e) => setDocxMode(e.target.value as DocxConversionMode)}
                     >
-                      <option value="smart-ocr">
-                        Smart Editable + Auto-OCR (Recommended — handles scanned/image PDFs)
+                      <option value="exact-editable">
+                        Exact Layout + Editable Text (Recommended — preserves PDF design, fonts, colors &amp; Auto-OCR)
+                      </option>
+                      <option value="flowing">
+                        Flowing Document (Reflowable paragraphs &amp; Word tables)
                       </option>
                       <option value="visual">
-                        Exact Visual Layout (Embeds high-res PDF pages into Word)
-                      </option>
-                      <option value="hybrid">
-                        Hybrid (Visual page image + Editable OCR/text below)
-                      </option>
-                      <option value="text-only">
-                        Fast Digital Text (No OCR; embeds image if page has no text)
+                        Visual Image Snapshot (Locked high-res PDF pages in Word)
                       </option>
                     </select>
                   </div>
 
-                  {(docxMode === 'smart-ocr' || docxMode === 'hybrid') && (
+                  {(docxMode === 'exact-editable' || docxMode === 'flowing') && (
                     <div className="field-group">
                       <label>Auto-OCR Language (for scanned / image pages)</label>
                       <select

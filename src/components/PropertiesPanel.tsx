@@ -154,6 +154,18 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               </div>
             </div>
           </div>
+          {annotation.type === 'edit-text' && (
+            <div className="field-group">
+              <label>Background Cover Color (Auto-Detected)</label>
+              <input
+                className="input"
+                type="color"
+                style={{ height: 32, padding: 3 }}
+                value={annotation.coverColor || '#ffffff'}
+                onChange={(e) => onUpdate({ coverColor: e.target.value })}
+              />
+            </div>
+          )}
         </div>
       )}
 
