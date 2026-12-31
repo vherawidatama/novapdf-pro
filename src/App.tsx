@@ -1123,38 +1123,50 @@ export const App: React.FC = () => {
           initialPreset={convertPreset}
           hasDoc={Boolean(activeDoc)}
           onClose={() => setConvertPreset(null)}
-          onRunExport={async ({ target, pageRange, imageFormat, dpi, onProgress }) => {
+          onRunExport={async ({ target, pageRange, docxMode, ocrLanguage, imageFormat, dpi, onProgress }) => {
             if (!activeDoc) return;
             const base = await compileDocumentBytes(activeDoc);
             const stem = activeDoc.title.replace(/\.pdf$/i, '');
 
             if (target === 'docx') {
-              const docxBytes = await convertPdfToDocx(base, pageRange, activeDoc.password);
-              await saveBytesAs({
+              const docxBytes = await convertPdfToDocx(base, {
+                pageRange,
+                mode: docxMode,
+                ocrLanguage,
+                password: activeDoc.password,
+                onProgress,
+              });
+              const res = await saveBytesAs({
                 defaultName: `${stem}.docx`,
                 filters: [{ name: 'Word Document', extensions: ['docx'] }],
                 bytes: docxBytes,
                 mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
               });
-              notify('success', 'Exported to Word (.docx)');
+              if (!res.canceled) {
+                notify('success', 'Exported to Word (.docx)', `${stem}.docx (${formatBytes(docxBytes.byteLength)})`);
+              }
             } else if (target === 'xlsx') {
               const xlsxBytes = await convertPdfToXlsx(base, pageRange, activeDoc.password);
-              await saveBytesAs({
+              const res = await saveBytesAs({
                 defaultName: `${stem}.xlsx`,
                 filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }],
                 bytes: xlsxBytes,
                 mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
               });
-              notify('success', 'Exported to Excel (.xlsx)');
+              if (!res.canceled) {
+                notify('success', 'Exported to Excel (.xlsx)');
+              }
             } else if (target === 'text') {
               const txt = await convertPdfToText(base, pageRange, activeDoc.password);
-              await saveBytesAs({
+              const res = await saveBytesAs({
                 defaultName: `${stem}.txt`,
                 filters: [{ name: 'Text File', extensions: ['txt'] }],
                 bytes: new TextEncoder().encode(txt),
                 mimeType: 'text/plain;charset=utf-8',
               });
-              notify('success', 'Exported to Plain Text (.txt)');
+              if (!res.canceled) {
+                notify('success', 'Exported to Plain Text (.txt)');
+              }
             } else if (target === 'images') {
               const imgs = await convertPdfToImages(base, {
                 format: imageFormat,
@@ -1164,8 +1176,10 @@ export const App: React.FC = () => {
                 password: activeDoc.password,
                 onProgress,
               });
-              await saveMultipleFiles(imgs);
-              notify('success', `Exported ${imgs.length} ${imageFormat.toUpperCase()} image(s)`);
+              const res = await saveMultipleFiles(imgs);
+              if (!res.canceled) {
+                notify('success', `Exported ${imgs.length} ${imageFormat.toUpperCase()} image(s)`);
+              }
             }
           }}
           onImportToPdf={async (kind) => {
